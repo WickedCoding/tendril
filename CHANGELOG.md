@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.4] - 2026-12-01
+
+### Added
+- Crash reports: when the TUI crashes, tendril writes `crash.log` (the full traceback, which stays on your machine) and a content-free crash report next to the cache. The next start offers once to open a prefilled GitHub bug issue from that report; skipping it also clears it. The report holds the same allowlisted context as **Send feedback…**, with the crash type and code locations instead of the last background error. See `docs/feedback.md`.
+
 ## [1.7.3] - 2026-12-01
 
 ### Added

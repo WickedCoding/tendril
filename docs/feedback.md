@@ -55,7 +55,19 @@ last error: json.decoder.JSONDecodeError
   <stdlib>/json/decoder.py:338 in decode
 ```
 
+## After a crash
+
+When the TUI crashes, Tendril writes two files to its data directory (`~/.local/share/tendril/`):
+
+| File | Content | Leaves your machine? |
+|---|---|---|
+| `crash.log` | The full traceback, including the exception message | No. Read it yourself, or paste the parts you choose |
+| `crash-report.json` | The same context as above, with `crash:` instead of `last error:` | Only through the GitHub page you submit |
+
+The next start shows **Tendril crashed last time** with a preview of the report. Press `b` to open a prefilled bug issue, titled `[bug] crash in <Screen>:`, or `esc` to skip. Tendril deletes `crash-report.json` before it shows the offer, so you see it once per crash, whatever you pick. `crash.log` stays until the next crash overwrites it.
+
+Crashes before the TUI starts, such as a broken config file, print to the shell as usual and are not recorded.
+
 ## Limits
 
-- A crash that closes the TUI cannot be reported this way, because the palette is gone. Restart Tendril and describe the crash in the issue yourself.
 - Labels come from the issue templates `.github/ISSUE_TEMPLATE/feedback-bug.md` (`bug`) and `feedback-idea.md` (`enhancement`), so they apply for everyone. GitHub uses a template only after it is on the default branch.

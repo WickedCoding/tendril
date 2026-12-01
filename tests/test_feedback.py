@@ -54,6 +54,7 @@ def test_allowlist_is_pinned() -> None:
         "recent_actions",
         "error",
         "config_shape",
+        "crashed",
     }
     assert {f.name for f in fields(feedback.SanitizedError)} == {"type_name", "frames"}
 

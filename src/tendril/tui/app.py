@@ -12,7 +12,7 @@ from textual.binding import Binding
 from textual.worker import Worker
 
 from tendril import config as config_mod
-from tendril import feedback
+from tendril import crash, feedback
 from tendril.config import Config
 from tendril.db.engine import build_engine, session_factory as make_session_factory
 from tendril.db.schema import init_schema
@@ -21,7 +21,7 @@ from tendril.jira import client as jira_client
 from tendril.sync.commands import incremental_sync, sync_issue, sync_project
 from tendril.text import plural
 from tendril.tui.commands import FeedbackCommands, SortCommands, SyncCommands
-from tendril.tui.screens.feedback_modal import FeedbackModal
+from tendril.tui.screens.feedback_modal import CrashReportModal, FeedbackModal
 from tendril.tui.screens.watchlist import WatchlistScreen
 
 
@@ -61,6 +61,7 @@ class TendrilApp(App):
             from tendril import version_check
             from tendril.tui.screens.update_modal import UpdateNoticeModal
             self.push_screen(UpdateNoticeModal(version_check.notice(self.update_available)))
+        self._offer_crash_report()
         # Fire an incremental sync in the background only if we have projects to refresh.
         # Skipping the JIRA client build when there's nothing to do keeps the empty-cache
         # first-run experience clean (and lets tests skip credentials).
@@ -221,7 +222,7 @@ class TendrilApp(App):
         return (
             isinstance(target, (Screen, App))
             and _defined_in_tendril(type(target))
-            and not isinstance(target, FeedbackModal)
+            and not isinstance(target, (FeedbackModal, CrashReportModal))
         )
 
     def push_screen(self, screen: Any, *args: Any, **kwargs: Any) -> Any:
@@ -239,8 +240,15 @@ class TendrilApp(App):
         """Keep the latest worker failure for a feedback report (sanitized on use)."""
         self._last_error = error
 
-    def feedback_context(self, screen: Screen) -> feedback.FeedbackContext:
-        """Allowlisted context for `screen`, the screen the palette was summoned from."""
+    def feedback_context(
+        self, screen: Screen, crashed_with: BaseException | None = None
+    ) -> feedback.FeedbackContext:
+        """Allowlisted context for `screen`, the screen the palette was summoned from.
+
+        `crashed_with` is the exception that is closing the app. It replaces the
+        last worker error and marks the context as a crash report.
+        """
+        error = crashed_with if crashed_with is not None else self._last_error
         stack = list(self.screen_stack)
         if screen in stack:
             stack = stack[: stack.index(screen) + 1]
@@ -256,12 +264,9 @@ class TendrilApp(App):
             screen_stack=tuple(type(s).__name__ for s in stack),
             focused_widget=type(focused).__name__ if focused is not None else None,
             recent_actions=tuple(self._recent_actions),
-            error=(
-                feedback.sanitize_traceback(self._last_error)
-                if self._last_error is not None
-                else None
-            ),
+            error=feedback.sanitize_traceback(error) if error is not None else None,
             config_shape=feedback.config_shape(self.cfg),
+            crashed=crashed_with is not None,
         )
 
     def open_feedback(self, screen: Screen) -> None:
@@ -279,6 +284,51 @@ class TendrilApp(App):
             self.notify("Opened GitHub in your browser. Review the issue before you submit it.")
 
         self.push_screen(FeedbackModal(ctx), after)
+
+    # ---- crash log (see tendril.crash) ----
+
+    def _handle_exception(self, error: Exception) -> None:
+        """Write the crash log before Textual tears the app down.
+
+        Textual routes every unhandled exception here, including those from
+        thread workers. The screen stack and action trail are still intact.
+        This overrides private Textual API; `tests/test_crash.py` pins it.
+        """
+        try:
+            try:
+                ctx = self.feedback_context(self.screen, crashed_with=error)
+            except Exception:  # noqa: BLE001 - e.g. no screen yet; keep what we can
+                tendril_version, python_version, os_name = feedback.environment()
+                ctx = feedback.FeedbackContext(
+                    tendril_version=tendril_version,
+                    python_version=python_version,
+                    os_name=os_name,
+                    terminal_size=f"{self.size.width}x{self.size.height}",
+                    screen_stack=(),
+                    focused_widget=None,
+                    recent_actions=tuple(self._recent_actions),
+                    error=feedback.sanitize_traceback(error),
+                    config_shape=feedback.config_shape(self.cfg),
+                    crashed=True,
+                )
+            crash.record(ctx, error)
+        except Exception:  # noqa: BLE001 - a broken crash log must never mask the crash
+            pass
+        super()._handle_exception(error)
+
+    def _offer_crash_report(self) -> None:
+        """Offer the previous run's crash report once. `take_pending` deletes it."""
+        ctx = crash.take_pending()
+        if ctx is None:
+            return
+
+        def after(kind: feedback.Kind | None) -> None:
+            if kind is None:
+                return
+            self.open_url(feedback.issue_url(ctx, kind))
+            self.notify("Opened GitHub in your browser. Review the issue before you submit it.")
+
+        self.push_screen(CrashReportModal(ctx, str(crash.log_path())), after)
 
     def _reload_top_screen(self) -> None:
         screen = self.screen
