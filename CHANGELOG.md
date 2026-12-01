@@ -7,13 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.3] - 2026-12-01
+
+### Added
+- `tendril changes` lists what changed in the cache over the last `--days N` (default 1), newest first: one entry per changed field from JIRA's changelog, one per new comment, and one per comment edited in the window. It takes the same filters as `tendril search` (`--status`, `--project`, `--assignee`, `--sprint`, `--tag`), all optional and matched against the issue's current state. `--limit` (default 50) caps the entries. `--json` emits `{"since", "until", "changes": [...]}` with `kind`, key, project, summary, status, time, author and `field`/`from`/`to` or `body` for LLM pipelines. In JSON, long values stop at 500 characters with `truncated: true`; `--full` prints them whole.
+- `[changes].hide_fields` in `config.toml` lists changelog fields `tendril changes` hides, by default Rank and time tracking (`Rank`, `timespent`, `WorklogId`, `WorklogTimeSpent`, `RemoteWorkItemLink`). `--all-fields` shows them for one run.
+
+### Changed
+- Every sync now stores the issue's JIRA changelog in the new `issue_change` table (migration `0007`). JIRA sends only the 40 newest history entries per issue, so tendril keeps every entry it has seen and the history grows with each sync. Run `tendril project sync KEY` once per project to fill it; history older than those 40 entries at that first sync is not fetched. `tendril project drop` also removes a project's changelog rows.
+
+## [1.7.2] - 2026-11-10
+
 ### Added
 - Feedback: **Send feedback…** in the command palette shows a preview of a content-free report and opens a prefilled GitHub issue in the browser. The report holds only versions, terminal size, screen and widget class names, recent action names, config shape as yes/no, and the type and code locations of the last background error. It never includes JIRA data, URLs, names, exception messages or absolute paths. See `docs/feedback.md`.
+
+### Fixed
+- Treat project keys literally in `tendril project drop`, so SQL wildcard characters cannot match unrelated cached projects.
 
 ## [1.7.1] - 2026-11-10
 
 ### Fixed
-- Treat project keys literally in `tendril project drop`, so SQL wildcard characters cannot match unrelated cached projects.
 - Sprint rollover ranks issues through the Agile REST endpoint supported by the configured Jira client, avoiding the missing `rank_issues` method error ([#11](https://github.com/WickedCoding/tendril/issues/11)).
 
 ## [1.7.0] - 2026-10-22
