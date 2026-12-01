@@ -69,6 +69,8 @@ class FakeJira:
         self.sprint_updates: list[tuple[int, dict]] = []
         self.rank_calls: list[dict] = []
         self.get_calls: list[str] = []
+        self.get_params: list[dict | None] = []
+        self.jql_expands: list[str | None] = []
 
     def get_issue_link_types(self) -> dict:
         return {"issueLinkTypes": list(self._link_types)}
@@ -87,6 +89,7 @@ class FakeJira:
 
     def get(self, path: str, params: dict | None = None) -> dict:
         self.get_calls.append(path)
+        self.get_params.append(params)
         key = issue_key_from_path(path)
         try:
             return self._issues[key]
@@ -102,6 +105,7 @@ class FakeJira:
         expand: str | None = None,
     ) -> dict:
         self.jql_calls.append(jql)
+        self.jql_expands.append(expand)
         matched: list[dict]
         keys = self._parse_key_in(jql)
         project = self._parse_project_eq(jql)

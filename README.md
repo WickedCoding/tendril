@@ -45,6 +45,24 @@ tendril search --tag=logo,branding --json
 - Different options combine with **AND**. All matching is exact but case-insensitive.
 - `--json` prints `{"issues": [{"key", "project", "summary", "status", "issuetype", "assignee", "sprints", "tags", "updated"}, …]}`.
 
+## Changes
+
+What changed recently, newest first: one entry per changed field (from JIRA's changelog), one per new comment, and one per comment edited in the window. Reads the cache only, so run `tendril sync` first.
+
+```sh
+tendril changes                              # last day, 50 entries
+tendril changes --days=7 --project=MMINT --limit=100
+tendril changes --days=3 --assignee="Jane Doe" --json
+```
+
+- `--days N` (default 1) looks back N days from now; `--limit N` (default 50) caps the entries across both kinds.
+- Takes the same filters as `search`, all optional. They match the issue's **current** state: `--status=Done` lists changes on issues that are Done now.
+- `--json` prints `{"since", "until", "changes": [{"kind", "key", "project", "summary", "status", "at", "author", "truncated", …}]}`. `kind` is `field`, `comment` or `comment_edit`. Field entries add `field`, `from`, `to`; comment entries add `body`.
+- In JSON, `from`, `to` and `body` stop at 500 characters and set `truncated: true`; a description edit otherwise carries the whole text twice. `--full` prints them whole.
+- Rank moves and time tracking are hidden by default (`[changes].hide_fields`, see [docs/config.md](docs/config.md)). `--all-fields` shows them for one run.
+- A `comment_edit` shows the comment's current text: the cache keeps no earlier version. JIRA embeds only an issue's most recent comments in a sync, so edits to older comments can be missed.
+- JIRA embeds only the 40 newest histories per issue in a sync. Tendril keeps every history it has seen, so the record grows with each sync, but history older than that window at your first `project sync` is not fetched.
+
 ## Watchlist
 
 A marker layer on top of the cache — adding a key never touches JIRA. Watchlisted rows show a `★` marker in the TUI overview and render in the accent color.

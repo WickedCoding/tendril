@@ -108,6 +108,102 @@
       ]
     },
     {
+      "name": "changes",
+      "description": "List field changes and new or edited comments from the last N days, newest first. Filters match `search` and are optional.",
+      "parameters": [
+        {
+          "name": "days",
+          "kind": "option",
+          "flags": ["--days"],
+          "type": "int",
+          "description": "Look back this many days from now.",
+          "optional": true,
+          "default": 1
+        },
+        {
+          "name": "limit",
+          "kind": "option",
+          "flags": ["--limit"],
+          "type": "int",
+          "description": "Show at most this many changes, newest first.",
+          "optional": true,
+          "default": 50
+        },
+        {
+          "name": "status",
+          "kind": "option",
+          "flags": ["--status"],
+          "type": "str",
+          "description": "Comma-separated statuses (any of).",
+          "optional": true,
+          "default": null
+        },
+        {
+          "name": "project",
+          "kind": "option",
+          "flags": ["--project"],
+          "type": "str",
+          "description": "Comma-separated project keys (any of).",
+          "optional": true,
+          "default": null
+        },
+        {
+          "name": "assignee",
+          "kind": "option",
+          "flags": ["--assignee"],
+          "type": "str",
+          "description": "Assignee display name (exact, case-insensitive).",
+          "optional": true,
+          "default": null
+        },
+        {
+          "name": "sprint",
+          "kind": "option",
+          "flags": ["--sprint"],
+          "type": "str",
+          "description": "Sprint name (exact, case-insensitive).",
+          "optional": true,
+          "default": null
+        },
+        {
+          "name": "tag",
+          "kind": "option",
+          "flags": ["--tag"],
+          "type": "str",
+          "description": "Comma-separated local tags (any of).",
+          "optional": true,
+          "default": null
+        },
+        {
+          "name": "json_out",
+          "kind": "option",
+          "flags": ["--json"],
+          "type": "bool",
+          "description": "Emit machine-readable JSON.",
+          "optional": true,
+          "default": false
+        },
+        {
+          "name": "full",
+          "kind": "option",
+          "flags": ["--full"],
+          "type": "bool",
+          "description": "Print long values whole in JSON (cut at 500 characters by default).",
+          "optional": true,
+          "default": false
+        },
+        {
+          "name": "all_fields",
+          "kind": "option",
+          "flags": ["--all-fields"],
+          "type": "bool",
+          "description": "Include the fields hidden by [changes].hide_fields.",
+          "optional": true,
+          "default": false
+        }
+      ]
+    },
+    {
       "name": "config init",
       "description": "Interactively write ~/.config/tendril/config.toml and store the API token.",
       "parameters": []

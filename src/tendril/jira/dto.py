@@ -24,6 +24,24 @@ class CommentDTO(BaseModel):
     updated: datetime | None = None
 
 
+class ChangeDTO(BaseModel):
+    """One changed field from a JIRA changelog history.
+
+    A history (one edit by one person) can change several fields; each becomes
+    its own ChangeDTO, keyed by the history id plus `seq`, the item's index.
+    `from_string` / `to_string` are JIRA's human values (`fromString`/`toString`).
+    """
+
+    history_id: str
+    seq: int
+    author: UserDTO | None = None
+    created: datetime | None = None
+    field: str
+    field_id: str | None = None
+    from_string: str | None = None
+    to_string: str | None = None
+
+
 class LinkDTO(BaseModel):
     """One issue link as we care about it: normalized direction + target key."""
 
@@ -76,6 +94,7 @@ class IssueDTO(BaseModel):
     sprints: list[SprintDTO] = Field(default_factory=list)
     links: list[LinkDTO] = Field(default_factory=list)
     comments: list[CommentDTO] = Field(default_factory=list)
+    changes: list[ChangeDTO] = Field(default_factory=list)
     raw: dict[str, Any]
 
 
@@ -285,6 +304,30 @@ def _parse_comments(payload: dict) -> list[CommentDTO]:
     return result
 
 
+def _parse_changelog(payload: dict) -> list[ChangeDTO]:
+    """Flatten `changelog.histories[].items[]` into one ChangeDTO per changed field."""
+    histories = _get(payload, "changelog", "histories", default=[]) or []
+    result: list[ChangeDTO] = []
+    for history in histories:
+        if not isinstance(history, dict) or history.get("id") is None:
+            continue
+        author = _parse_user(history.get("author"))
+        for seq, item in enumerate(history.get("items") or []):
+            if not isinstance(item, dict) or not item.get("field"):
+                continue
+            result.append(ChangeDTO(
+                history_id=str(history["id"]),
+                seq=seq,
+                author=author,
+                created=history.get("created"),
+                field=item["field"],
+                field_id=item.get("fieldId"),
+                from_string=item.get("fromString"),
+                to_string=item.get("toString"),
+            ))
+    return result
+
+
 def normalize_issue(
     payload: dict,
     sprint_field_id: str | None = None,
@@ -314,5 +357,8 @@ def normalize_issue(
         sprints=_parse_sprints(payload, sprint_field_id),
         links=_parse_links(payload),
         comments=_parse_comments(payload),
-        raw=payload,
+        changes=_parse_changelog(payload),
+        # The changelog lives in `issue_change`; keeping it in raw_json too
+        # would add up to 40 histories to every cached issue row.
+        raw={k: v for k, v in payload.items() if k != "changelog"},
     )

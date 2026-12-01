@@ -153,6 +153,7 @@ def config_show() -> None:
     console.print(f"[bold]links[/bold]  default_link_type={cfg.links.default_link_type}")
     console.print(f"[bold]skills[/bold] totals={cfg.skills.totals}")
     console.print(f"[bold]rollover[/bold] statuses={cfg.rollover.statuses}")
+    console.print(f"[bold]changes[/bold] hide_fields={cfg.changes.hide_fields}")
     if cfg.boards:
         for project_key, board in cfg.boards.items():
             console.print(
@@ -601,6 +602,139 @@ def search(
                 ", ".join(sprints.get(i.key, [])),
                 ", ".join(tags_by_key.get(i.key, [])),
                 i.summary or "",
+            )
+        console.print(table)
+    finally:
+        close()
+
+
+# Longest `from` / `to` / `body` value `changes --json` prints without `--full`.
+# A description edit carries the whole text on both sides (seen up to ~18.5k chars).
+CHANGES_TEXT_LIMIT = 500
+
+
+def _clip(value: str | None, full: bool) -> tuple[str | None, bool]:
+    """Cut `value` to CHANGES_TEXT_LIMIT characters unless `full`; report whether it was cut."""
+    if full or value is None or len(value) <= CHANGES_TEXT_LIMIT:
+        return value, False
+    return value[:CHANGES_TEXT_LIMIT], True
+
+
+def _one_line(value: str | None, width: int = 60) -> str:
+    """First line of `value`, cut to `width` characters for a table cell."""
+    line = (value or "").strip().splitlines()[0] if (value or "").strip() else ""
+    return line if len(line) <= width else line[: width - 1] + "…"
+
+
+@app.command()
+def changes(
+    days: int = typer.Option(1, "--days", min=1, help="Look back this many days from now."),
+    limit: int = typer.Option(50, "--limit", min=1, help="Show at most this many changes, newest first."),
+    status: str | None = typer.Option(None, "--status", help="Comma-separated statuses (any of)."),
+    project: str | None = typer.Option(None, "--project", help="Comma-separated project keys (any of)."),
+    assignee: str | None = typer.Option(
+        None, "--assignee", help="Assignee display name (exact, case-insensitive).",
+    ),
+    sprint: str | None = typer.Option(None, "--sprint", help="Sprint name (exact, case-insensitive)."),
+    tag: str | None = typer.Option(None, "--tag", help="Comma-separated local tags (any of)."),
+    json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
+    full: bool = typer.Option(
+        False, "--full", help=f"Print long values whole in JSON (cut at {CHANGES_TEXT_LIMIT} characters by default).",
+    ),
+    all_fields: bool = typer.Option(
+        False, "--all-fields", help="Include the fields hidden by [changes].hide_fields.",
+    ),
+) -> None:
+    """List field changes and new or edited comments from the last N days, newest first. Filters match `search` and are optional."""
+    import json as _json
+    from datetime import datetime, timedelta, timezone
+
+    until = datetime.now(timezone.utc)
+    since = until - timedelta(days=days)
+    try:
+        hide_fields = [] if all_fields else cfg_mod.load().changes.hide_fields
+    except ConfigError:
+        # The command reads only the cache; without a config file, use the default list.
+        hide_fields = [] if all_fields else cfg_mod.ChangesConfig().hide_fields
+
+    session, close = _open_session()
+    try:
+        entries = sync_ops.find_changes(
+            session,
+            since=since,
+            limit=limit,
+            statuses=_split_csv(status),
+            projects=_split_csv(project),
+            assignee=(assignee or "").strip() or None,
+            sprint=(sprint or "").strip() or None,
+            tags=_split_csv(tag),
+            hide_fields=hide_fields,
+        )
+        issues = {
+            i.key: i
+            for i in session.scalars(
+                select(Issue).where(Issue.key.in_({e.issue_key for e in entries}))
+            ).all()
+        }
+        names = resolve_display_names(session, (e.author_account_id for e in entries))
+
+        def _author(account_id: str | None) -> str | None:
+            return names.get(account_id, account_id) if account_id else None
+
+        if json_out:
+            items = []
+            for e in entries:
+                issue = issues.get(e.issue_key)
+                item = {
+                    "kind": e.kind,
+                    "key": e.issue_key,
+                    "project": e.issue_key.rsplit("-", 1)[0],
+                    "summary": issue.summary if issue else None,
+                    "status": issue.status if issue else None,
+                    "at": e.at.isoformat(),
+                    "author": _author(e.author_account_id),
+                }
+                if e.change is not None:
+                    before, cut_before = _clip(e.change.from_string, full)
+                    after, cut_after = _clip(e.change.to_string, full)
+                    item.update(field=e.change.field, **{"from": before, "to": after})
+                    item["truncated"] = cut_before or cut_after
+                if e.comment is not None:
+                    item["body"], item["truncated"] = _clip(comment_body(e.comment).plain, full)
+                items.append(item)
+            console.print_json(_json.dumps(
+                {"since": since.isoformat(), "until": until.isoformat(), "changes": items}
+            ))
+            return
+
+        if not entries:
+            console.print(
+                f"[dim]No changes in the last {plural(days, 'day')}. "
+                "Run `tendril sync` to pull recent ones.[/dim]"
+            )
+            return
+        table = Table(title=f"Changes — last {plural(days, 'day')}, {plural(len(entries), 'entry', 'entries')}")
+        table.add_column("when")
+        table.add_column("key")
+        table.add_column("author")
+        table.add_column("field")
+        table.add_column("change")
+        table.add_column("summary")
+        for e in entries:
+            issue = issues.get(e.issue_key)
+            if e.change is not None:
+                field = e.change.field
+                change = f"{_one_line(e.change.from_string, 30) or '∅'} → {_one_line(e.change.to_string, 30) or '∅'}"
+            else:
+                field = "comment" if e.kind == "comment" else "comment (edited)"
+                change = _one_line(comment_body(e.comment).plain)
+            table.add_row(
+                local_time(e.at),
+                e.issue_key,
+                format_user(e.author_account_id, names),
+                field,
+                change,
+                (issue.summary if issue else "") or "",
             )
         console.print(table)
     finally:

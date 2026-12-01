@@ -5,6 +5,9 @@ from typing import Any, Iterable, Protocol
 from tendril.jira.dto import ISSUE_FIELDS, SEARCH_FIELDS, IssueDTO, LinkTypeDTO, normalize_issue
 
 JQL_CHUNK = 50
+# Both endpoints embed only the newest histories (40 on `search/jql`); the
+# pipeline keeps every history it has seen, so the cache grows past that window.
+CHANGELOG_EXPAND = "changelog"
 
 
 class JiraLike(Protocol):
@@ -62,7 +65,10 @@ def fetch_issue(
     skills_field_id: str | None = None,
 ) -> IssueDTO:
     """Fetch a single issue with links and comments, normalized to an IssueDTO."""
-    payload = client.get(issue_path(key), params={"fields": _compose(ISSUE_FIELDS, extra_fields)})
+    payload = client.get(
+        issue_path(key),
+        params={"fields": _compose(ISSUE_FIELDS, extra_fields), "expand": CHANGELOG_EXPAND},
+    )
     return normalize_issue(
         payload,
         sprint_field_id=sprint_field_id,
@@ -122,7 +128,9 @@ def search_by_jql(
     out: list[IssueDTO] = []
     token: str | None = None
     while True:
-        page = client.enhanced_jql(jql, fields=fields, nextPageToken=token, limit=JQL_CHUNK)
+        page = client.enhanced_jql(
+            jql, fields=fields, nextPageToken=token, limit=JQL_CHUNK, expand=CHANGELOG_EXPAND,
+        )
         issues = page.get("issues") or []
         out.extend(
             normalize_issue(

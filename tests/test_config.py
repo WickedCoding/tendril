@@ -313,3 +313,23 @@ def test_project_picker_threshold_rejects_invalid_values(isolated_xdg, value):
     )
     with pytest.raises(ConfigError, match="project_picker_threshold"):
         cfg_mod.load()
+
+
+def test_changes_hide_fields_default_custom_and_invalid(isolated_xdg: Path) -> None:
+    from tendril import config as cfg_mod
+
+    path = cfg_mod.config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    base = '[jira]\nurl = "https://x.atlassian.net"\nemail = "a@b.c"\n'
+    path.write_text(base)
+    assert cfg_mod.load().changes.hide_fields == list(cfg_mod.DEFAULT_CHANGES_HIDE_FIELDS)
+
+    path.write_text(base + '[changes]\nhide_fields = ["Rank"]\n')
+    cfg = cfg_mod.load()
+    assert cfg.changes.hide_fields == ["Rank"]
+    cfg_mod.save(cfg)
+    assert cfg_mod.load().changes.hide_fields == ["Rank"]
+
+    path.write_text(base + "[changes]\nhide_fields = \"Rank\"\n")
+    with pytest.raises(cfg_mod.ConfigError, match="hide_fields"):
+        cfg_mod.load()

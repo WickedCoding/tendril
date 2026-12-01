@@ -12,6 +12,11 @@ import tomli_w
 APP_NAME = "tendril"
 KEYRING_SERVICE = "tendril"
 
+# Changelog fields `tendril changes` hides unless `--all-fields` is passed:
+# rank moves and time tracking (Tempo) that say little about what happened.
+DEFAULT_CHANGES_HIDE_FIELDS = (
+    "Rank", "timespent", "WorklogId", "WorklogTimeSpent", "RemoteWorkItemLink",
+)
 DEFAULT_SPRINT_PATTERN = r"^(?P<prefix>.*?)(?P<number>\d+)$"
 
 
@@ -98,6 +103,13 @@ class RolloverConfig:
 
 
 @dataclass
+class ChangesConfig:
+    """`tendril changes` behaviour. `hide_fields` match changelog field names, case-insensitive."""
+
+    hide_fields: list[str] = field(default_factory=lambda: list(DEFAULT_CHANGES_HIDE_FIELDS))
+
+
+@dataclass
 class BoardConfig:
     """Per-project sprint-name pattern.
 
@@ -122,6 +134,7 @@ class Config:
     overview: OverviewConfig = field(default_factory=OverviewConfig)
     skills: SkillsConfig = field(default_factory=SkillsConfig)
     rollover: RolloverConfig = field(default_factory=RolloverConfig)
+    changes: ChangesConfig = field(default_factory=ChangesConfig)
     boards: dict[str, BoardConfig] = field(default_factory=dict)
     ui: UIConfig = field(default_factory=UIConfig)
 
@@ -179,6 +192,15 @@ def load() -> Config:
     else:
         rollover = RolloverConfig()
 
+    changes_raw = raw.get("changes") or {}
+    if "hide_fields" in changes_raw:
+        hide = changes_raw["hide_fields"]
+        if not isinstance(hide, list) or not all(isinstance(s, str) for s in hide):
+            raise ConfigError(f"{path} [changes].hide_fields must be a list of strings.")
+        changes = ChangesConfig(hide_fields=list(hide))
+    else:
+        changes = ChangesConfig()
+
     boards_raw = raw.get("boards") or {}
     if not isinstance(boards_raw, dict):
         raise ConfigError(f"{path} [boards] must be a table of per-project sections.")
@@ -223,6 +245,7 @@ def load() -> Config:
         overview=overview,
         skills=skills,
         rollover=rollover,
+        changes=changes,
         boards=boards,
         ui=UIConfig(theme=ui_theme),
     )
@@ -254,6 +277,7 @@ def save(cfg: Config) -> Path:
         },
         "skills": {"totals": list(cfg.skills.totals)},
         "rollover": {"statuses": list(cfg.rollover.statuses)},
+        "changes": {"hide_fields": list(cfg.changes.hide_fields)},
     }
     if cfg.boards:
         boards_out: dict[str, dict] = {}

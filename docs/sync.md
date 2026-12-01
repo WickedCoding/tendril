@@ -16,6 +16,8 @@ Run this once per project you care about. The command records a `ProjectSyncStat
 
 Safe to re-run — issues are upserted by key. Each project syncs independently; a failure on one logs the error and the batch continues, and the exit code is 2 if any project failed.
 
+Every sync also stores the issue's changelog (one `issue_change` row per changed field) for `tendril changes`. JIRA embeds only the 40 newest histories per issue in a search, so the first `project sync` records those; later syncs add new ones and never delete old ones.
+
 ## `tendril project drop KEY [KEY ...]`
 
 Purges every cached row belonging to the named projects. Runs with no confirmation.
@@ -24,7 +26,7 @@ Purges every cached row belonging to the named projects. Runs with no confirmati
 uv run tendril project drop MMINT
 ```
 
-Removes issues, comments, links (on either side), sprint join rows, and the `ProjectSyncState` marker. Preserves user data and cross-project state: watchlist entries (they'll show as "not synced" until you re-sync), local tags (they re-attach on next sync), shared sprint metadata, and rollover history.
+Removes issues, comments, changelog rows, links (on either side), sprint join rows, and the `ProjectSyncState` marker. Preserves user data and cross-project state: watchlist entries (they'll show as "not synced" until you re-sync), local tags (they re-attach on next sync), shared sprint metadata, and rollover history.
 
 ## `tendril sync`
 

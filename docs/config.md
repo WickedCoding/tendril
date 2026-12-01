@@ -24,7 +24,7 @@ Prints the current config. The API token is never printed.
 uv run tendril config show
 ```
 
-Output covers the config file path, data directory, JIRA URL and email, configured custom-field ids, the default link type, per-skill totals and rollover statuses, and any per-project board sections.
+Output covers the config file path, data directory, JIRA URL and email, configured custom-field ids, the default link type, per-skill totals and rollover statuses, the fields `tendril changes` hides, and any per-project board sections.
 
 ## Editing the config directly
 
@@ -63,6 +63,15 @@ statuses = [                           # source-sprint statuses preselected for 
 
 [skills]
 totals = ["Backend", "Frontend"]       # which skill labels get rolled-up totals in the rollover screen
+
+[changes]
+hide_fields = [                        # changelog fields `tendril changes` hides (case-insensitive);
+  "Rank",                              # `--all-fields` shows them for one run, `[]` hides nothing
+  "timespent",
+  "WorklogId",
+  "WorklogTimeSpent",
+  "RemoteWorkItemLink",
+]
 
 [boards.MMINT]                         # optional per-project section
 sprint_pattern = '^(?P<prefix>.*?)(?P<number>\d+)$'  # regex with named groups `prefix` and `number`

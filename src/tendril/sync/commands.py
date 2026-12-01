@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import delete, func, or_, select
@@ -8,7 +9,7 @@ from sqlalchemy.orm import Session
 from tendril.tags.ops import add_tags, list_tags_for
 from tendril.config import Config
 from tendril.db.models import (
-    Comment, Issue, IssueLink, IssueSprint, IssueTag, LinkType, ProjectSyncState,
+    Comment, Issue, IssueChange, IssueLink, IssueSprint, IssueTag, LinkType, ProjectSyncState,
     Sprint, User, WatchlistEntry,
 )
 from tendril.jira.fetch import JiraLike, fetch_issue, fetch_link_types, search_by_jql
@@ -125,7 +126,7 @@ def sync_project(
 def drop_project(session: Session, project_key: str) -> int:
     """Purge every cached row that belongs to `project_key`.
 
-    Removes issues, their comments, issue-link rows on either side, sprint join
+    Removes issues, their comments and changelog rows, issue-link rows on either side, sprint join
     rows, and the `ProjectSyncState`. Watchlist entries, local tags, sprint
     metadata rows, and rollover history are user data / cross-project state and
     are left alone; a re-sync repopulates the cache without touching them.
@@ -139,6 +140,7 @@ def drop_project(session: Session, project_key: str) -> int:
     ) or 0
 
     session.execute(delete(Comment).where(Comment.issue_key.like(key_like, escape=escape)))
+    session.execute(delete(IssueChange).where(IssueChange.issue_key.like(key_like, escape=escape)))
     session.execute(delete(IssueSprint).where(IssueSprint.issue_key.like(key_like, escape=escape)))
     session.execute(delete(IssueLink).where(
         or_(
@@ -398,29 +400,28 @@ def _like_escape(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def find_issues(
-    session: Session,
+def _filtered_keys(
     *,
     statuses: list[str] | None = None,
     projects: list[str] | None = None,
     assignee: str | None = None,
     sprint: str | None = None,
     tags: list[str] | None = None,
-) -> list[Issue]:
-    """Return cached issues matching every given filter, newest updated first.
+):
+    """Build `select(Issue.key)` narrowed by the `search` filters; None when no filter is given.
 
     Values inside one list are OR'd; different filters are AND'd. Every
     comparison is exact but case-insensitive. `projects` match on the key
     prefix (`PROJ-`), `assignee` on the user's display name, `sprint` on the
-    sprint name (any state). Raises `ValueError` when no filter is given.
+    sprint name (any state). Filters read the issue's current cached state.
     """
     statuses = [s.lower() for s in statuses or []]
     projects = [p.lower() for p in projects or []]
     tags = [t.lower() for t in tags or []]
     if not (statuses or projects or assignee or sprint or tags):
-        raise ValueError("At least one filter is required.")
+        return None
 
-    stmt = select(Issue)
+    stmt = select(Issue.key)
     if statuses:
         stmt = stmt.where(func.lower(Issue.status).in_(statuses))
     if projects:
@@ -441,10 +442,111 @@ def find_issues(
         stmt = stmt.where(Issue.key.in_(
             select(IssueTag.issue_key).where(func.lower(IssueTag.tag).in_(tags))
         ))
+    return stmt
 
-    issues = list(session.scalars(stmt).all())
+
+def find_issues(
+    session: Session,
+    *,
+    statuses: list[str] | None = None,
+    projects: list[str] | None = None,
+    assignee: str | None = None,
+    sprint: str | None = None,
+    tags: list[str] | None = None,
+) -> list[Issue]:
+    """Return cached issues matching every given filter, newest updated first.
+
+    Filter semantics are those of `_filtered_keys`. Raises `ValueError` when no
+    filter is given.
+    """
+    keys = _filtered_keys(
+        statuses=statuses, projects=projects, assignee=assignee, sprint=sprint, tags=tags,
+    )
+    if keys is None:
+        raise ValueError("At least one filter is required.")
+
+    issues = list(session.scalars(select(Issue).where(Issue.key.in_(keys))).all())
     issues.sort(key=lambda i: (i.updated is None, -(i.updated.timestamp() if i.updated else 0)))
     return issues
+
+
+@dataclass(frozen=True)
+class ChangeEntry:
+    """One entry in the `tendril changes` feed: a changed field, a new comment, or an edited one."""
+
+    kind: str  # "field" | "comment" | "comment_edit"
+    issue_key: str
+    at: datetime
+    author_account_id: str | None
+    change: IssueChange | None = None
+    comment: Comment | None = None
+
+
+def find_changes(
+    session: Session,
+    *,
+    since: datetime,
+    limit: int,
+    statuses: list[str] | None = None,
+    projects: list[str] | None = None,
+    assignee: str | None = None,
+    sprint: str | None = None,
+    tags: list[str] | None = None,
+    hide_fields: list[str] | None = None,
+) -> list[ChangeEntry]:
+    """Return changelog rows and comment activity at or after `since`, newest first.
+
+    Takes the same filters as `find_issues`, all optional here; they narrow by
+    the issue's current state. `hide_fields` drops changelog rows by field name
+    (case-insensitive). A comment created in the window is a `comment` entry at
+    its creation time; one created earlier but edited in the window is a
+    `comment_edit` entry at its edit time. Only the latest edit is known: the
+    cache keeps the current body, not earlier versions. At most `limit` entries
+    come back, counted across all kinds.
+    """
+    keys = _filtered_keys(
+        statuses=statuses, projects=projects, assignee=assignee, sprint=sprint, tags=tags,
+    )
+
+    change_stmt = (
+        select(IssueChange)
+        .where(IssueChange.created >= since)
+        .order_by(IssueChange.created.desc(), IssueChange.history_id.desc(), IssueChange.seq)
+        .limit(limit)
+    )
+    comment_stmt = (
+        select(Comment)
+        .where(Comment.created >= since)
+        .order_by(Comment.created.desc(), Comment.id.desc())
+        .limit(limit)
+    )
+    edit_stmt = (
+        select(Comment)
+        .where(Comment.updated >= since, Comment.created < since)
+        .order_by(Comment.updated.desc(), Comment.id.desc())
+        .limit(limit)
+    )
+    hidden = [f.lower() for f in hide_fields or []]
+    if hidden:
+        change_stmt = change_stmt.where(func.lower(IssueChange.field).not_in(hidden))
+    if keys is not None:
+        change_stmt = change_stmt.where(IssueChange.issue_key.in_(keys))
+        comment_stmt = comment_stmt.where(Comment.issue_key.in_(keys))
+        edit_stmt = edit_stmt.where(Comment.issue_key.in_(keys))
+
+    entries = [
+        ChangeEntry("field", c.issue_key, c.created, c.author_account_id, change=c)
+        for c in session.scalars(change_stmt).all()
+    ] + [
+        ChangeEntry("comment", c.issue_key, c.created, c.author_account_id, comment=c)
+        for c in session.scalars(comment_stmt).all()
+    ] + [
+        ChangeEntry("comment_edit", c.issue_key, c.updated, c.author_account_id, comment=c)
+        for c in session.scalars(edit_stmt).all()
+    ]
+    # Stable sort: ties keep each query's own order (history id, then item seq).
+    entries.sort(key=lambda e: e.at, reverse=True)
+    return entries[:limit]
 
 
 def sprint_names_for(session: Session, keys: list[str]) -> dict[str, list[str]]:

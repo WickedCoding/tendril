@@ -58,6 +58,24 @@ One row per JIRA comment. Upserted by JIRA's comment id.
 | `created`            | DATETIME |                                                 |
 | `updated`            | DATETIME |                                                 |
 
+### `issue_change`
+
+One row per changed field in a JIRA changelog history. Feeds `tendril changes`. **Insert-only**: each fetch embeds only the newest histories (40 on the search endpoint), so rows are never replaced or deleted on sync; an existing row only gets its `issue_key` refreshed (JIRA renames). `project drop` deletes them. The changelog is stripped from `issue.raw_json`.
+
+| column               | type     | notes                                                  |
+|----------------------|----------|--------------------------------------------------------|
+| `history_id`         | TEXT PK  | JIRA changelog history id; composite with `seq`        |
+| `seq`                | INT PK   | Index of the item inside the history                   |
+| `issue_key`          | TEXT     |                                                        |
+| `author_account_id`  | TEXT     | Who made the change                                    |
+| `created`            | DATETIME | When the change happened                               |
+| `field`              | TEXT     | JIRA's field name, e.g. `status`, `assignee`, `Sprint` |
+| `field_id`           | TEXT     | e.g. `status`, `customfield_10020`; may be NULL        |
+| `from_string`        | TEXT     | Human value before (`fromString`); NULL when unset     |
+| `to_string`          | TEXT     | Human value after (`toString`); NULL when cleared      |
+
+Indexes: `ix_issue_change_created`, `ix_issue_change_issue_key`.
+
 ### `issue_link`
 
 One row per JIRA issue-link, per direction. **Replaced wholesale on every issue upsert** — JIRA doesn't tell us about deleted links, so diffing is unsafe. See `sync.pipeline._replace_links`.

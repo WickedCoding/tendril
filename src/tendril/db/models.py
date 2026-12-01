@@ -81,6 +81,31 @@ class Comment(Base):
     updated: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
 
+class IssueChange(Base):
+    """One changed field from a JIRA changelog history.
+
+    Insert-only: JIRA history is immutable and each fetch embeds only the newest
+    histories, so rows are never replaced or deleted on sync (unlike links and
+    sprint join rows). Keyed by JIRA's history id plus the item's index in it.
+    """
+
+    __tablename__ = "issue_change"
+    __table_args__ = (
+        Index("ix_issue_change_created", "created"),
+        Index("ix_issue_change_issue_key", "issue_key"),
+    )
+
+    history_id: Mapped[str] = mapped_column(String, primary_key=True)
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True)
+    issue_key: Mapped[str] = mapped_column(String, nullable=False)
+    author_account_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    field: Mapped[str] = mapped_column(String, nullable=False)
+    field_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    from_string: Mapped[str | None] = mapped_column(Text, nullable=True)
+    to_string: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class WatchlistEntry(Base):
     __tablename__ = "watchlist_entry"
 
